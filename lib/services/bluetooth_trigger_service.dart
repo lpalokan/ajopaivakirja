@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import '../models/location_zone.dart';
 import 'log_service.dart';
 
 /// A Bluetooth device the phone is already paired with.
@@ -123,6 +124,33 @@ class BluetoothTriggerService {
   /// app to reset. Pass null when the driver has not been home today.
   Future<void> setHomeArrivalAt(DateTime? at) =>
       _call<void>('setHomeArrivalAt', {'millis': at?.millisecondsSinceEpoch});
+
+  /// Tell the native side when the driver first set off today.
+  ///
+  /// After 14:00 the receiver skips "Aloititko ajon?" while the phone is at
+  /// home and no trip has been logged today: on a home-office day the
+  /// afternoon drive is an errand. Once a trip exists the driver has been to
+  /// work and that silence must not apply. Compared with the receiver's own
+  /// clock, so yesterday's value stops counting at midnight. Pass null when
+  /// there has been no trip today.
+  Future<void> setFirstDepartureAt(DateTime? at) => _call<void>(
+    'setFirstDepartureAt',
+    {'millis': at?.millisecondsSinceEpoch},
+  );
+
+  /// Tell the native side where home is, so the receiver can compare it with
+  /// the phone's own last position. Pass null when home is not a known
+  /// location, which the receiver reads as "never at home".
+  Future<void> setHomeZone(LocationZone? zone) => _call<void>(
+    'setHomeZone',
+    zone == null
+        ? {'latitude': null, 'longitude': null, 'radius': null}
+        : {
+            'latitude': zone.latitude,
+            'longitude': zone.longitude,
+            'radius': zone.radiusMeters,
+          },
+  );
 
   /// The mileage button the driver tapped on a car reminder, if any —
   /// [logStartAction], [logEndAction], or null when the app was opened any

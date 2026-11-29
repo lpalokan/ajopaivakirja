@@ -89,6 +89,7 @@ class TripNotifier extends StateNotifier<TripState> {
     super.state = value;
     _mirrorTripState(value.activeLeg != null);
     _mirrorHomeArrival(value.todayLegs);
+    _mirrorFirstDeparture(value.todayLegs);
   }
 
   /// Push "a trip is / is not open" to [BluetoothTriggerService], which is
@@ -135,6 +136,54 @@ class TripNotifier extends StateNotifier<TripState> {
     );
   }
 
+  /// When the native receiver was last told the driver first set off today,
+  /// and whether it has been told at all — null is a value worth sending.
+  DateTime? _mirroredFirstDepartureAt;
+  bool _firstDepartureMirrored = false;
+
+  /// Push the earliest start among today's legs to [BluetoothTriggerService].
+  /// Until there is one, the receiver may treat an afternoon at home as a
+  /// home-office day and skip "Aloititko ajon?"; once there is, it must not.
+  ///
+  /// Every leg counts, drafts included: a draft is a drive that was started
+  /// and not finished, which is still a day the driver left. Derived from
+  /// [todayLegs] for the same reason as [_mirrorHomeArrival].
+  void _mirrorFirstDeparture(List<TripLeg> todayLegs) {
+    if (!mounted) return;
+    DateTime? earliest;
+    for (final leg in todayLegs) {
+      final start = leg.startTime;
+      if (earliest == null || start.isBefore(earliest)) earliest = start;
+    }
+    if (_firstDepartureMirrored && _mirroredFirstDepartureAt == earliest) {
+      return;
+    }
+    _firstDepartureMirrored = true;
+    _mirroredFirstDepartureAt = earliest;
+    unawaited(
+      _ref.read(bluetoothTriggerServiceProvider).setFirstDepartureAt(earliest),
+    );
+  }
+
+  /// Push the known location named as home in settings to
+  /// [BluetoothTriggerService], so the receiver can tell whether the phone is
+  /// at home when the car connects. Re-sent on every [load] (launch and
+  /// resume) and after Settings changes a location or the home name, which
+  /// covers every path that can add, move or rename it. Best-effort.
+  Future<void> mirrorHomeZone() async {
+    try {
+      final zones = await DatabaseService.getAllLocationZones();
+      if (!mounted) return;
+      final home = LocationService.destinationZone(
+        zones,
+        _settings.homeLocation,
+      );
+      await _ref.read(bluetoothTriggerServiceProvider).setHomeZone(home);
+    } catch (e) {
+      LogService().warn('Bluetooth: mirroring home failed: $e');
+    }
+  }
+
   Future<void> load() async {
     final legs = await DatabaseService.getLegsForDate(_today);
     final activeLeg = await DatabaseService.getActiveLeg();
@@ -145,7 +194,9 @@ class TripNotifier extends StateNotifier<TripState> {
     // then whatever it was when the process died.
     _mirroredTripActive = null;
     _homeArrivalMirrored = false;
+    _firstDepartureMirrored = false;
     state = TripState(activeLeg: activeLeg, todayLegs: legs);
+    unawaited(mirrorHomeZone());
   }
 
   Future<TripLeg> startDriving({
@@ -474,6 +525,7 @@ class TripNotifier extends StateNotifier<TripState> {
       final learned = await service.rememberPlace(name, position);
       if (learned != null && mounted) {
         await _ref.read(currentPositionProvider.notifier).rematch();
+        await mirrorHomeZone();
       }
     } catch (e) {
       LogService().warn('GPS: could not remember "$name": $e');

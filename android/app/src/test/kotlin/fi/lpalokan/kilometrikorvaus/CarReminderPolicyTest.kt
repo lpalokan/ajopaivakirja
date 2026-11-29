@@ -2,6 +2,8 @@ package fi.lpalokan.kilometrikorvaus
 
 import java.util.Calendar
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -223,4 +225,132 @@ class CarReminderPolicyTest {
             clear()
             set(year, month, day, hour, minute)
         }
+
+    // "Ei tänään" on the start prompt: a home-office day or a day off, when
+    // the driver knows in the morning that nothing today is a work drive.
+
+    @Test
+    fun `not today silences the start prompt for the rest of the day`() {
+        assertNull(
+            CarReminderPolicy.reminderFor(
+                connected = true,
+                tripActive = false,
+                dayOfWeek = monday,
+                dismissedToday = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `not today leaves the stop prompt alone`() {
+        assertEquals(
+            CarReminder.STOP,
+            CarReminderPolicy.reminderFor(
+                connected = false,
+                tripActive = true,
+                dayOfWeek = monday,
+                dismissedToday = true,
+            ),
+        )
+    }
+
+    // After 14:00, with no trip logged today and the phone at home, the drive
+    // is an errand on a home-office day, not the commute.
+
+    @Test
+    fun `an afternoon at home with no trip today says nothing`() {
+        assertNull(
+            CarReminderPolicy.reminderFor(
+                connected = true,
+                tripActive = false,
+                dayOfWeek = monday,
+                hourOfDay = 14,
+                departedToday = false,
+                atHome = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `a morning at home still prompts`() {
+        assertEquals(
+            CarReminder.START,
+            CarReminderPolicy.reminderFor(
+                connected = true,
+                tripActive = false,
+                dayOfWeek = monday,
+                hourOfDay = 13,
+                departedToday = false,
+                atHome = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `an afternoon at home after a trip today still prompts`() {
+        assertEquals(
+            CarReminder.START,
+            CarReminderPolicy.reminderFor(
+                connected = true,
+                tripActive = false,
+                dayOfWeek = monday,
+                hourOfDay = 15,
+                departedToday = true,
+                atHome = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `an afternoon away from home still prompts`() {
+        assertEquals(
+            CarReminder.START,
+            CarReminderPolicy.reminderFor(
+                connected = true,
+                tripActive = false,
+                dayOfWeek = monday,
+                hourOfDay = 15,
+                departedToday = false,
+                atHome = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `an afternoon with no position still prompts`() {
+        assertEquals(
+            CarReminder.START,
+            CarReminderPolicy.reminderFor(
+                connected = true,
+                tripActive = false,
+                dayOfWeek = monday,
+                hourOfDay = 15,
+                departedToday = false,
+                atHome = null,
+            ),
+        )
+    }
+
+    @Test
+    fun `the home check is only worth a fix in the afternoon before any trip`() {
+        assertTrue(CarReminderPolicy.homeCheckApplies(14, departedToday = false))
+        assertFalse(CarReminderPolicy.homeCheckApplies(13, departedToday = false))
+        assertFalse(CarReminderPolicy.homeCheckApplies(16, departedToday = true))
+    }
+
+    @Test
+    fun `a fix inside the home radius plus grace is at home`() {
+        // About 300 m north of the centre: outside a 200 m zone, inside its
+        // grace.
+        assertTrue(
+            CarReminderPolicy.isAtHome(60.1727, 24.94, 60.17, 24.94, 200.0),
+        )
+    }
+
+    @Test
+    fun `a fix a kilometre away is not at home`() {
+        assertFalse(
+            CarReminderPolicy.isAtHome(60.179, 24.94, 60.17, 24.94, 200.0),
+        )
+    }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/material_symbols_icons.dart';
 import '../providers/position_provider.dart';
+import '../providers/trip_provider.dart';
 import '../services/database_service.dart';
 import '../models/location_zone.dart';
 import 'location_autocomplete.dart';
@@ -256,6 +257,7 @@ class LocationChipState extends ConsumerState<LocationChip> {
       // The chip is named after a zone match, so it only picks up the new
       // zone once the fix is re-matched against the table.
       if (mounted) await ref.read(currentPositionProvider.notifier).rematch();
+      if (mounted) await ref.read(tripProvider.notifier).mirrorHomeZone();
     }
   }
 }

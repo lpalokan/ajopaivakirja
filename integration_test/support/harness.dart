@@ -189,6 +189,30 @@ class _FakeBluetoothTriggerService extends BluetoothTriggerService {
     homeArrivalAt = at;
   }
 
+  /// When the app last told the receiver the driver first set off today.
+  /// Null means "not yet", which keeps the afternoon home check in play.
+  DateTime? firstDepartureAt;
+
+  @override
+  Future<void> setFirstDepartureAt(DateTime? at) async {
+    firstDepartureAt = at;
+  }
+
+  /// Where the app last told the receiver home is. Null means it does not
+  /// know, so the receiver can never read the phone as being at home.
+  ({double latitude, double longitude, double radiusMeters})? home;
+
+  @override
+  Future<void> setHomeZone(LocationZone? zone) async {
+    home = zone == null
+        ? null
+        : (
+            latitude: zone.latitude,
+            longitude: zone.longitude,
+            radiusMeters: zone.radiusMeters,
+          );
+  }
+
   /// A mileage button waiting to be collected, exactly as MainActivity holds
   /// one between the intent arriving and Dart asking for it.
   String? pendingAction;
@@ -1470,6 +1494,51 @@ Future<void> syncToSheets(WidgetTester tester) async {
   await pumpFor(tester, 800); // transient SnackBar
 }
 
+Future<void> openPdfExport(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Vie PDF-raportti'));
+  await settle(tester);
+  await waitFor(tester, find.text('Luo PDF'));
+}
+
+String _finnishDate(DateTime d) => '${d.day}.${d.month}.${d.year}';
+
+/// Worked out here from the calendar rather than by asking the app, so the
+/// assertion cannot agree with a wrong implementation by construction.
+Future<void> expectPdfExportStartsOnLastWorkingDayOfLastMonth(
+  WidgetTester tester,
+) async {
+  final now = DateTime.now();
+  var day = DateTime(now.year, now.month, 0);
+  while (day.weekday == DateTime.saturday || day.weekday == DateTime.sunday) {
+    day = DateTime(day.year, day.month, day.day - 1);
+  }
+  final start = find.text(_finnishDate(day));
+  await waitFor(tester, start);
+  expect(
+    start,
+    findsOneWidget,
+    reason:
+        'the PDF export should start on ${_finnishDate(day)}, the last '
+        'working day of last month',
+  );
+}
+
+Future<void> expectPdfExportEndsOnLastDayOfThisMonth(
+  WidgetTester tester,
+) async {
+  final now = DateTime.now();
+  final last = DateTime(now.year, now.month + 1, 0);
+  final end = find.text(_finnishDate(last));
+  await waitFor(tester, end);
+  expect(
+    end,
+    findsOneWidget,
+    reason:
+        'the PDF export should end on ${_finnishDate(last)}, the last '
+        'day of this month',
+  );
+}
+
 Future<void> exportCsv(WidgetTester tester) async {
   await tester.tap(find.byIcon(Symbols.table_chart));
   await settle(tester);
@@ -1705,6 +1774,54 @@ Future<void> chooseReminderDevice(WidgetTester tester, String label) async {
 void forgetMirroredTripState() {
   _fakeBluetooth.tripActive = null;
   _fakeBluetooth.homeArrivalAt = null;
+  _fakeBluetooth.firstDepartureAt = null;
+}
+
+/// Assert whether the native car-Bluetooth receiver would read the driver as
+/// having set off today. Before the first trip it may silence an afternoon
+/// "Aloititko ajon?" at home; after it, it must not.
+void expectMirroredDepartedToday(bool expected) {
+  final at = _fakeBluetooth.firstDepartureAt;
+  final now = DateTime.now();
+  final today =
+      at != null &&
+      at.year == now.year &&
+      at.month == now.month &&
+      at.day == now.day;
+  expect(
+    today,
+    expected,
+    reason: expected
+        ? 'the car reminder was not told the driver left today (last told: '
+              '$at), so an afternoon at home could silence a real work drive'
+        : 'the car reminder thinks the driver already left today ($at), so '
+              'a home-office afternoon would still prompt "Aloititko ajon?"',
+  );
+}
+
+/// Assert where the native car-Bluetooth receiver thinks home is; pass two
+/// nulls to assert it has not been told.
+void expectMirroredHome(double? latitude, double? longitude) {
+  final home = _fakeBluetooth.home;
+  if (latitude == null || longitude == null) {
+    expect(
+      home,
+      isNull,
+      reason:
+          'the car reminder was given a home ($home) with no known '
+          'location to take it from',
+    );
+    return;
+  }
+  expect(
+    home,
+    isNotNull,
+    reason:
+        'the car reminder was not told where home is, so it can never '
+        'tell a home-office afternoon from a drive',
+  );
+  expect(home!.latitude, closeTo(latitude, 1e-9));
+  expect(home.longitude, closeTo(longitude, 1e-9));
 }
 
 /// Assert whether the native car-Bluetooth receiver would read the driver as

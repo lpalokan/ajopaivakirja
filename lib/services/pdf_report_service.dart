@@ -8,6 +8,22 @@ import '../models/app_settings.dart';
 import 'allowance_ledger.dart';
 import 'trip_calculator.dart';
 
+/// The range the PDF export dialog starts with: from the last working day
+/// (Mon–Fri) of the previous month to the last day of [now]'s month.
+///
+/// The report is filed after a month ends, and trips on the previous month's
+/// last working day tend to miss that month's report, so it is carried into
+/// this one. Public holidays are not modelled; a month that ends on one starts
+/// the range on the holiday itself, which only adds a day with no trips.
+({DateTime start, DateTime end}) defaultPdfReportRange(DateTime now) {
+  var start = DateTime(now.year, now.month, 0);
+  while (start.weekday == DateTime.saturday ||
+      start.weekday == DateTime.sunday) {
+    start = DateTime(start.year, start.month, start.day - 1);
+  }
+  return (start: start, end: DateTime(now.year, now.month + 1, 0));
+}
+
 class PdfReportService {
   final AppSettings settings;
 

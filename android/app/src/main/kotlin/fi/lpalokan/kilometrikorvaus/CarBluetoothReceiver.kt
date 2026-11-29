@@ -9,11 +9,18 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
 import android.os.Build
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import java.util.Calendar
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Reminds the driver to start or stop the trip log when the car's Bluetooth
@@ -38,8 +45,15 @@ import java.util.Calendar
  *
  * Whether a prompt is worth showing is [CarReminderPolicy]'s call — it holds
  * the whole of the judgement (already started, already finished, weekend,
- * home for the day) in one Android-free place, because none of this file can be exercised from the
- * test suite: an emulator has no Bluetooth to connect.
+ * home for the day, "Ei tänään", a home-office afternoon) in one Android-free
+ * place, because none of this file can be exercised from the test suite: an
+ * emulator has no Bluetooth to connect.
+ *
+ * The one input the app cannot mirror is where the phone is now. It is only
+ * asked for when the answer could matter — a start prompt, after
+ * [CarReminderPolicy.HOME_CHECK_FROM_HOUR], with no trip today and home known
+ * — and then from the platform's cached fix where a recent one exists, so the
+ * usual connect costs no GNSS at all.
  */
 class CarBluetoothReceiver : BroadcastReceiver() {
 
@@ -69,7 +83,12 @@ class CarBluetoothReceiver : BroadcastReceiver() {
 
         val evidenceAt = BluetoothTriggerStore.drivingEvidenceAt(context)
         val now = Calendar.getInstance()
-        val reminder = CarReminderPolicy.reminderFor(
+        val hourOfDay = now.get(Calendar.HOUR_OF_DAY)
+        val departedToday = CarReminderPolicy.isSameDay(
+            BluetoothTriggerStore.firstDepartureAt(context),
+            now,
+        )
+        fun decide(atHome: Boolean?): CarReminder? = CarReminderPolicy.reminderFor(
             connected = connected,
             tripActive = BluetoothTriggerStore.isTripActive(context),
             dayOfWeek = now.get(Calendar.DAY_OF_WEEK),
@@ -79,8 +98,46 @@ class CarBluetoothReceiver : BroadcastReceiver() {
                 BluetoothTriggerStore.homeArrivalAt(context),
                 now,
             ),
-        ) ?: return
+            dismissedToday = CarReminderPolicy.isSameDay(
+                BluetoothTriggerStore.startDismissedAt(context),
+                now,
+            ),
+            hourOfDay = hourOfDay,
+            departedToday = departedToday,
+            atHome = atHome,
+        )
 
+        val reminder = decide(atHome = null) ?: return
+        val home = BluetoothTriggerStore.homeZone(context)
+        if (reminder == CarReminder.START &&
+            home != null &&
+            CarReminderPolicy.homeCheckApplies(hourOfDay, departedToday)
+        ) {
+            // The position may take a few seconds; keep the broadcast alive
+            // for it rather than posting a prompt the answer would cancel.
+            val pending = goAsync()
+            currentLocation(context) { location ->
+                try {
+                    val atHome = location?.let {
+                        CarReminderPolicy.isAtHome(
+                            it.latitude,
+                            it.longitude,
+                            home.latitude,
+                            home.longitude,
+                            home.radiusMeters,
+                        )
+                    }
+                    decide(atHome)?.let { post(context, it) }
+                } finally {
+                    pending.finish()
+                }
+            }
+            return
+        }
+        post(context, reminder)
+    }
+
+    private fun post(context: Context, reminder: CarReminder) {
         when (reminder) {
             CarReminder.START -> notify(
                 context,
@@ -89,6 +146,7 @@ class CarBluetoothReceiver : BroadcastReceiver() {
                 context.getString(R.string.bt_start_text),
                 context.getString(R.string.bt_start_action),
                 ACTION_LOG_START,
+                notTodayLabel = context.getString(R.string.bt_start_not_today),
             )
             CarReminder.STOP -> {
                 // One "have you arrived?" at a time. The app's own
@@ -129,6 +187,7 @@ class CarBluetoothReceiver : BroadcastReceiver() {
         text: String,
         actionLabel: String,
         action: String,
+        notTodayLabel: String? = null,
     ) {
         // POST_NOTIFICATIONS is asked for by the app itself on first run; if
         // the driver has since revoked it there is nothing to do but skip —
@@ -164,6 +223,17 @@ class CarBluetoothReceiver : BroadcastReceiver() {
                 actionLabel,
                 openApp(context, id, action),
             )
+            .apply {
+                // "Ei tänään": handled by a broadcast, so the tap does not
+                // open the app the driver has just said they will not need.
+                if (notTodayLabel != null) {
+                    addAction(
+                        android.R.drawable.ic_menu_close_clear_cancel,
+                        notTodayLabel,
+                        notToday(context),
+                    )
+                }
+            }
             .build()
 
         NotificationManagerCompat.from(context).notify(id, notification)
@@ -190,6 +260,101 @@ class CarBluetoothReceiver : BroadcastReceiver() {
             open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+    }
+
+    private fun notToday(context: Context): PendingIntent =
+        PendingIntent.getBroadcast(
+            context,
+            CONNECTED_NOTIFICATION_ID + NOT_TODAY_REQUEST_CODE_OFFSET,
+            Intent(context, NotTodayReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    /**
+     * Where the phone is, or null when that cannot be known in time.
+     *
+     * The platform's cached fix first: something else on the phone has
+     * usually asked recently, and reading it costs nothing. Only when that is
+     * too old to trust is a fresh fix requested (Android 11+), bounded so the
+     * broadcast finishes well inside its time limit. A fix that does not come
+     * falls back to a cached one up to [STALE_FIX_MAX_AGE_MS] old — no trip
+     * has been logged today, so the car has most likely not moved since — and
+     * otherwise to null, which keeps the prompt.
+     *
+     * Needs "Allow all the time" location access: this runs with the app in
+     * the background. Without it the platform returns nothing and the prompt
+     * is shown as before.
+     */
+    private fun currentLocation(context: Context, callback: (Location?) -> Unit) {
+        val granted = listOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ).any {
+            ContextCompat.checkSelfPermission(context, it) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        val manager = context.getSystemService(LocationManager::class.java)
+        if (!granted || manager == null) {
+            callback(null)
+            return
+        }
+
+        val cached = try {
+            manager.getProviders(true)
+                .mapNotNull { manager.getLastKnownLocation(it) }
+                .maxByOrNull { it.elapsedRealtimeNanos }
+        } catch (e: SecurityException) {
+            null
+        }
+        val cachedAge = cached?.let {
+            (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1_000_000L
+        }
+        if (cached != null && cachedAge != null && cachedAge <= FRESH_FIX_MAX_AGE_MS) {
+            callback(cached)
+            return
+        }
+        val fallback = cached?.takeIf { cachedAge != null && cachedAge <= STALE_FIX_MAX_AGE_MS }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            callback(fallback)
+            return
+        }
+        val provider = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                manager.isProviderEnabled(LocationManager.FUSED_PROVIDER) ->
+                LocationManager.FUSED_PROVIDER
+            manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ->
+                LocationManager.NETWORK_PROVIDER
+            manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
+                LocationManager.GPS_PROVIDER
+            else -> null
+        }
+        if (provider == null) {
+            callback(fallback)
+            return
+        }
+
+        val done = AtomicBoolean(false)
+        val signal = CancellationSignal()
+        val handler = Handler(Looper.getMainLooper())
+        fun finish(location: Location?) {
+            if (done.compareAndSet(false, true)) callback(location ?: fallback)
+        }
+        handler.postDelayed({
+            signal.cancel()
+            finish(null)
+        }, FIX_TIMEOUT_MS)
+        try {
+            manager.getCurrentLocation(provider, signal, context.mainExecutor) {
+                handler.removeCallbacksAndMessages(null)
+                finish(it)
+            }
+        } catch (e: Exception) {
+            // SecurityException when background access was revoked, or a
+            // provider that vanished between the check and the call.
+            handler.removeCallbacksAndMessages(null)
+            finish(null)
+        }
     }
 
     private fun ensureChannel(context: Context) {
@@ -230,6 +395,21 @@ class CarBluetoothReceiver : BroadcastReceiver() {
 
         /** Keeps the button's PendingIntent distinct from the body tap's. */
         private const val ACTION_REQUEST_CODE_OFFSET = 100
+
+        /** And the "Ei tänään" broadcast distinct from both. */
+        private const val NOT_TODAY_REQUEST_CODE_OFFSET = 200
+
+        /** A cached fix this recent is as good as a fresh one. */
+        private const val FRESH_FIX_MAX_AGE_MS = 10 * 60_000L
+
+        /** Accepted only when a fresh fix could not be had. */
+        private const val STALE_FIX_MAX_AGE_MS = 60 * 60_000L
+
+        /**
+         * How long to wait for a fresh fix. A goAsync() broadcast is killed
+         * at 10 s in the foreground queue; this stays clear of that.
+         */
+        private const val FIX_TIMEOUT_MS = 7_000L
 
         /** Intent extra carrying the tapped button to [MainActivity]. */
         const val EXTRA_CAR_ACTION = "car_reminder_action"
