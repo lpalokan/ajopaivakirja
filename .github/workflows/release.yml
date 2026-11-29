@@ -95,6 +95,10 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned to match scripts/setup-test-env.sh. An unpinned stable picked
+          # up a release that deprecates package:flutter/material.dart (failing
+          # analyze) and requires Gradle 9.3.1 (failing the APK build).
+          flutter-version: 3.44.1
           cache: true
 
       - name: Resolve dependencies
