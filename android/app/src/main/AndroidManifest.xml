@@ -58,6 +58,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- "Ei tänään" on the car's start prompt. Only ever reached through
+             that notification's explicit PendingIntent, so not exported. -->
+        <receiver
+            android:name=".NotTodayReceiver"
+            android:exported="false"/>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

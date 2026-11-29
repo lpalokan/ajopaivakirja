@@ -18,6 +18,11 @@ object BluetoothTriggerStore {
     private const val KEY_TRIP_ACTIVE = "trip_active"
     private const val KEY_DRIVING_EVIDENCE_AT = "driving_evidence_at"
     private const val KEY_HOME_ARRIVAL_AT = "home_arrival_at"
+    private const val KEY_FIRST_DEPARTURE_AT = "first_departure_at"
+    private const val KEY_START_DISMISSED_AT = "start_dismissed_at"
+    private const val KEY_HOME_LAT = "home_lat"
+    private const val KEY_HOME_LON = "home_lon"
+    private const val KEY_HOME_RADIUS = "home_radius"
 
     /** The MAC address whose connect/disconnect prompts, or null when off. */
     fun triggerAddress(context: Context): String? =
@@ -80,6 +85,65 @@ object BluetoothTriggerStore {
         val edit = prefs(context).edit()
         if (millis == null) edit.remove(KEY_HOME_ARRIVAL_AT)
         else edit.putLong(KEY_HOME_ARRIVAL_AT, millis)
+        edit.apply()
+    }
+
+    /**
+     * Epoch millis of the first leg started today, or 0 when there is none.
+     * Mirrored by Dart from today's legs; compared by date like
+     * [homeArrivalAt].
+     */
+    fun firstDepartureAt(context: Context): Long =
+        prefs(context).getLong(KEY_FIRST_DEPARTURE_AT, 0L)
+
+    /** Pass null when no trip has been started today. */
+    fun setFirstDepartureAt(context: Context, millis: Long?) {
+        val edit = prefs(context).edit()
+        if (millis == null) edit.remove(KEY_FIRST_DEPARTURE_AT)
+        else edit.putLong(KEY_FIRST_DEPARTURE_AT, millis)
+        edit.apply()
+    }
+
+    /**
+     * Epoch millis of the driver's last "Ei tänään" tap, or 0. Written by
+     * [NotTodayReceiver] with no Dart involved; compared by date, so it lifts
+     * at midnight.
+     */
+    fun startDismissedAt(context: Context): Long =
+        prefs(context).getLong(KEY_START_DISMISSED_AT, 0L)
+
+    /** Pass null to lift the silence, e.g. when a trip is started anyway. */
+    fun setStartDismissedAt(context: Context, millis: Long?) {
+        val edit = prefs(context).edit()
+        if (millis == null) edit.remove(KEY_START_DISMISSED_AT)
+        else edit.putLong(KEY_START_DISMISSED_AT, millis)
+        edit.apply()
+    }
+
+    /** The home zone the app last mirrored, or null when home is not known. */
+    data class HomeZone(val latitude: Double, val longitude: Double, val radiusMeters: Double)
+
+    fun homeZone(context: Context): HomeZone? {
+        val p = prefs(context)
+        if (!p.contains(KEY_HOME_LAT) || !p.contains(KEY_HOME_LON)) return null
+        return HomeZone(
+            Double.fromBits(p.getLong(KEY_HOME_LAT, 0L)),
+            Double.fromBits(p.getLong(KEY_HOME_LON, 0L)),
+            Double.fromBits(p.getLong(KEY_HOME_RADIUS, 200.0.toRawBits())),
+        )
+    }
+
+    /** Pass null when home is not a known location. */
+    fun setHomeZone(context: Context, zone: HomeZone?) {
+        val edit = prefs(context).edit()
+        if (zone == null) {
+            edit.remove(KEY_HOME_LAT).remove(KEY_HOME_LON).remove(KEY_HOME_RADIUS)
+        } else {
+            // SharedPreferences has no double; the raw bits round-trip exactly.
+            edit.putLong(KEY_HOME_LAT, zone.latitude.toRawBits())
+                .putLong(KEY_HOME_LON, zone.longitude.toRawBits())
+                .putLong(KEY_HOME_RADIUS, zone.radiusMeters.toRawBits())
+        }
         edit.apply()
     }
 

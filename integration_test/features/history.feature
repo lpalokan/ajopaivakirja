@@ -53,6 +53,16 @@ Feature: Trip history
     And I open history
     Then I see text containing {'100.0 km'}
 
+  # A month's report is filed after the month ends, and the last working day
+  # of the previous month usually has trips the previous report missed.
+  Scenario: The PDF export defaults to the last working day of last month through this month
+    When I start the {'Töihin'} route at {1000} km
+    And I arrive at {1054} km
+    And I open history
+    And I open the PDF export
+    Then the PDF export starts on the last working day of last month
+    And the PDF export ends on the last day of this month
+
   Scenario: Exporting CSV offers opening it in an app
     When I start the {'Töihin'} route at {1000} km
     And I arrive at {1054} km

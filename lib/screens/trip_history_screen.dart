@@ -722,11 +722,9 @@ class _TripHistoryScreenState extends ConsumerState<TripHistoryScreen> {
   }
 
   Future<void> _exportPdf() async {
-    // Default the range to the current month: from the first day of this
-    // month to the last day of this month.
-    final now = DateTime.now();
-    final startDate = DateTime(now.year, now.month, 1);
-    final endDate = DateTime(now.year, now.month + 1, 0);
+    final defaults = defaultPdfReportRange(DateTime.now());
+    final startDate = defaults.start;
+    final endDate = defaults.end;
 
     if (!mounted) return;
 

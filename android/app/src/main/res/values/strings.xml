@@ -11,6 +11,7 @@
 
     <string name="bt_start_title">Aloititko ajon?</string>
     <string name="bt_start_action">Kirjaa lähtömittari</string>
+    <string name="bt_start_not_today">Ei tänään</string>
     <string name="bt_start_text">Auto yhdistyi. Kirjaa lähtömittari nyt, kun se on edessäsi.</string>
 
     <string name="bt_stop_title">Päättyikö ajo?</string>

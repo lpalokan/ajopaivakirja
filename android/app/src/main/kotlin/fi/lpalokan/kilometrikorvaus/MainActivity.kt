@@ -116,9 +116,32 @@ class MainActivity : FlutterActivity() {
                 result.success(null)
             }
 
+            "setFirstDepartureAt" -> {
+                BluetoothTriggerStore.setFirstDepartureAt(
+                    this,
+                    call.argument<Number>("millis")?.toLong(),
+                )
+                result.success(null)
+            }
+
+            "setHomeZone" -> {
+                val lat = call.argument<Number>("latitude")?.toDouble()
+                val lon = call.argument<Number>("longitude")?.toDouble()
+                val radius = call.argument<Number>("radius")?.toDouble() ?: 200.0
+                BluetoothTriggerStore.setHomeZone(
+                    this,
+                    if (lat == null || lon == null) null
+                    else BluetoothTriggerStore.HomeZone(lat, lon, radius),
+                )
+                result.success(null)
+            }
+
             "setTripActive" -> {
                 val active = call.argument<Boolean>("active") ?: false
                 BluetoothTriggerStore.setTripActive(this, active)
+                // A trip started after "Ei tänään" means the plan changed:
+                // the rest of the day's start prompts are wanted again.
+                if (active) BluetoothTriggerStore.setStartDismissedAt(this, null)
                 clearMootReminder(active)
                 result.success(null)
             }

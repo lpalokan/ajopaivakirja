@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../main.dart';
 import '../providers/settings_provider.dart';
+import '../providers/trip_provider.dart';
 import '../providers/update_check_provider.dart';
 import '../app_version.dart';
 import '../services/database_service.dart';
@@ -758,6 +759,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         );
         await _loadZones();
+        await ref.read(tripProvider.notifier).mirrorHomeZone();
       }
     } catch (e) {
       if (mounted) {
@@ -772,6 +774,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (zone.id == null) return;
     await DatabaseService.deleteLocationZone(zone.id!);
     await _loadZones();
+    await ref.read(tripProvider.notifier).mirrorHomeZone();
   }
 
   Widget _buildKmRateRow(int year, double rate) {
@@ -994,6 +997,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final currentYear = DateTime.now().year;
       final parsedRate = parseDecimalOr(_kmRateController.text, 0.55);
       await notifier.saveKmRate(currentYear, parsedRate);
+      // The home name may have changed, and with it which known location
+      // the car reminder treats as home.
+      await ref.read(tripProvider.notifier).mirrorHomeZone();
 
       if (mounted) {
         ScaffoldMessenger.of(

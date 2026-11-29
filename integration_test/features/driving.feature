@@ -326,6 +326,32 @@ Feature: Driving flow
     And the app returns to the foreground
     Then the car reminder knows I am home for the day
 
+  # On a home-office day the car still gets used, and "Aloititko ajon?" for
+  # an afternoon errand is noise. The receiver silences it after 14:00 when no
+  # trip has been logged today and the phone is at home, so it needs to know
+  # both whether the driver has left yet and where home is.
+  Scenario: Before any trip the car reminder knows I have not left today
+    Then the car reminder does not think I have left today
+
+  Scenario: Starting the first trip tells the car reminder I have left today
+    When I start the {'Töihin'} route at {1000} km
+    Then the car reminder knows I have left today
+
+  Scenario: Reloading re-asserts today's departure to the car reminder
+    When I start the {'Töihin'} route at {1000} km
+    And I arrive at {1054} km
+    And the car reminder has lost track of the trip
+    And the app returns to the foreground
+    Then the car reminder knows I have left today
+
+  Scenario: The car reminder does not know where home is before it is a known location
+    Then the car reminder does not know where home is
+
+  Scenario: The car reminder learns where home is from the known locations
+    Given a known location {'Koti'} at {60.17} {24.94}
+    When the app returns to the foreground
+    Then the car reminder knows home is at {60.17} {24.94}
+
   # A car's Bluetooth link drops for reasons that are not the ignition going
   # off, and a dropout mid-drive used to prompt "Päättyikö ajo?" at 100 km/h:
   # the receiver's only gates were "is a trip open" and "is it a weekday". It
